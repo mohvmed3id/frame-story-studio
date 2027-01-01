@@ -5,6 +5,7 @@ dist-server/
 .env.local
 server/data/store.json
 server/data/sessions/
+server/data/pg/
 server/uploads/*
 !server/uploads/.gitkeep
 *.log

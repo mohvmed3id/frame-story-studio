@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { parse } from 'csv-parse/sync';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,12 +8,15 @@ export interface ParsedProfile {
   username?: string;
   displayName?: string;
   bio?: string;
+  gravatarUrl?: string;
 }
 
 export interface LetterboxdParseResult {
   entries: LetterboxdReview[];
   profile: ParsedProfile | null;
   filesProcessed: string[];
+  warnings: string[];
+  partial: boolean;
   stats: {
     totalEntries: number;
     withReviews: number;
@@ -143,6 +147,10 @@ export function parseLetterboxdUpload(
     if (lower.endsWith('.zip')) {
       const zip = new AdmZip(file.buffer);
       const zipEntries = zip.getEntries();
+      // Guard against zip bombs: check declared sizes before inflating anything.
+      if (zipEntries.reduce((sum, e) => sum + e.header.size, 0) > 150 * 1024 * 1024) {
+        throw new Error('That ZIP is too large once unpacked.');
+      }
       for (const entry of zipEntries) {
         if (entry.isDirectory) continue;
         const entryName = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -177,12 +185,16 @@ export function parseLetterboxdUpload(
   const watchedList: LetterboxdReview[] = [];
   let profile: ParsedProfile | null = null;
   const filesProcessed: string[] = [];
+  const warnings: string[] = [];
+  let partial = false;
 
   for (const source of csvSources) {
     let rows: CsvRow[];
     try {
       rows = parseCsvBuffer(source.buffer);
     } catch {
+      warnings.push(`${source.name} could not be read and was not imported.`);
+      partial = true;
       continue;
     }
 
@@ -197,12 +209,22 @@ export function parseLetterboxdUpload(
       const family = getField(row, 'Family Name').trim();
       const displayName = [given, family].filter(Boolean).join(' ') || username;
       const bio = getField(row, 'Bio').trim();
+      const email = getField(row, 'Email Address').trim().toLowerCase();
       profile = {
+        gravatarUrl: email
+          ? `https://gravatar.com/avatar/${createHash('sha256').update(email).digest('hex')}?s=256&d=404`
+          : undefined,
         username: username || undefined,
         displayName: displayName || undefined,
         bio: bio || undefined,
       };
       continue;
+    }
+
+    const untitled = rows.filter((row) => !getField(row, 'Name', 'Title', 'Film').trim()).length;
+    if (untitled) {
+      warnings.push(`${source.name}: ${untitled} row(s) without a film title were skipped.`);
+      partial = true;
     }
 
     for (const row of rows) {
@@ -340,6 +362,8 @@ export function parseLetterboxdUpload(
     entries: merged,
     profile,
     filesProcessed,
+    warnings,
+    partial,
     stats: {
       totalEntries: merged.length,
       withReviews: merged.filter((e) => e.reviewText.trim().length > 0).length,

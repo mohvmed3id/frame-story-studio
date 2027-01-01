@@ -7,8 +7,10 @@ import letterboxdRouter from './routes/letterboxd.js';
 import tmdbRouter from './routes/tmdb.js';
 import designsRouter from './routes/designs.js';
 import settingsRouter from './routes/settings.js';
+import libraryRouter from './routes/library.js';
 import uploadsRouter from './routes/uploads.js';
 import { handleCdnImageProxy } from './routes/imageProxy.js';
+import { db } from './db.js';
 import { frameSessionMiddleware } from './utils/session.js';
 
 const app = express();
@@ -48,6 +50,7 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/avatar-proxy', handleCdnImageProxy);
 app.get('/api/image-proxy', handleCdnImageProxy);
 app.use('/api/letterboxd', letterboxdRouter);
+app.use('/api/profile', libraryRouter);
 app.use('/api/tmdb', tmdbRouter);
 app.use('/api/designs', designsRouter);
 app.use('/api/settings', settingsRouter);
@@ -69,8 +72,13 @@ if (fs.existsSync(distDir)) {
 // Error handling middleware
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error('[FRAME API Error]', err);
-  res.status(500).json({ error: err.message || 'Internal server error' });
+  // Upload rejections are the client's to fix; anything else stays in the log.
+  const rejected = err.name === 'MulterError' || err.message.startsWith('Only ');
+  res.status(rejected ? 400 : 500).json({ error: rejected ? err.message : 'Something went wrong. Please try again.' });
 });
+
+// Open the database at boot so the first visitor does not wait for it.
+db().catch((err) => console.error('[FRAME DB] failed to open:', err.message));
 
 app.listen(PORT, () => {
   const tmdb = getTmdbCredentials();
