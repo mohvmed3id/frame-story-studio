@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "FRAME — Letterboxd Story Studio",
+  "version": "1.0.0",
+  "description": "Send your Letterboxd profile avatar, exact custom poster, backdrop, rating, and review directly to FRAME Story Studio in one click.",
+  "permissions": ["storage", "activeTab"],
+  "host_permissions": [
+    "https://letterboxd.com/*",
+    "http://localhost:4000/*",
+    "http://localhost:5173/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Send to FRAME Story Studio",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://letterboxd.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

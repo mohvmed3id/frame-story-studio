@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-server/
+.env
+.env.local
+server/data/store.json
+server/data/sessions/
+server/uploads/*
+!server/uploads/.gitkeep
+*.log
+.DS_Store
