@@ -9,3 +9,5 @@ server/uploads/*
 !server/uploads/.gitkeep
 *.log
 .DS_Store
+
+Start-FRAME.bat
