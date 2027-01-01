@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { useUser } from '../context/UserContext';
 import { useToast } from './Toast';
 import { ProfileAvatar } from './ProfileAvatar';
+import { BookmarkletSetup } from './BookmarkletSetup';
 
 export function ConnectLetterboxdModal() {
   const { connectModalOpen, closeConnectModal, refreshUser, settings } = useUser();
@@ -171,6 +172,8 @@ export function ConnectLetterboxdModal() {
               />
             </div>
           </div>
+
+          <BookmarkletSetup />
 
           {error && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
