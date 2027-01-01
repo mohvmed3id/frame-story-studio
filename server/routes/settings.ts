@@ -8,17 +8,33 @@ import {
 import { readStore, writeStore } from '../store.js';
 import { getReqSessionId } from '../utils/session.js';
 import { tmdbRequest } from './tmdb.js';
+import { getProfile, libraryStats } from '../library.js';
+import { wrap } from './library.js';
 
 const router = Router();
 
-router.get('/', (req, res) => {
-  const store = readStore(getReqSessionId(req));
+router.get('/', wrap(async (req, res) => {
+  const sid = getReqSessionId(req);
+  const store = readStore(sid);
+  const profile = await getProfile(sid);
+  // The database outlives the settings file across redeploys.
+  if (profile && !store.settings.letterboxdConnected) {
+    Object.assign(store.settings, {
+      username: profile.username,
+      displayName: profile.displayName,
+      avatarUrl: profile.avatarUrl,
+      letterboxdConnected: true,
+      letterboxdProfileUrl: `https://letterboxd.com/${profile.username}/`,
+    });
+    writeStore(store, sid);
+  }
+  const library = await libraryStats(sid);
   const tmdb = getTmdbCredentials();
   res.json({
     settings: store.settings,
     stats: {
-      reviewsCount: store.reviews.length,
-      writtenReviewsCount: store.reviews.filter((r) => r.reviewText.trim().length > 0).length,
+      reviewsCount: library.entries,
+      writtenReviewsCount: library.reviews,
       designsCount: store.designs.length,
     },
     tmdb: {
@@ -29,7 +45,7 @@ router.get('/', (req, res) => {
       maskedHint: tmdb.maskedHint,
     },
   });
-});
+}));
 
 router.put('/', (req, res) => {
   const sid = getReqSessionId(req);

@@ -8,6 +8,47 @@ import type {
   UserSettings,
 } from '../types';
 
+export interface FoundProfile {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  recentCount: number;
+  recentTitles: string[];
+  replaces: string | null;
+  notice: string;
+}
+
+export interface ImportJob {
+  id: string;
+  source: 'rss' | 'export';
+  label: string;
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  found: number;
+  added: number;
+  updated: number;
+  warnings: string[];
+  error: string | null;
+  createdAt: string;
+}
+
+export interface ProfileOverview {
+  profile: { username: string; displayName: string; bio: string | null; avatarUrl: string | null } | null;
+  stats?: { entries: number; reviews: number; diary: number; films: number };
+  jobs?: ImportJob[];
+  recentReviews?: LetterboxdReview[];
+  hasExport?: boolean;
+  notice?: string;
+}
+
+export interface LibraryPageData {
+  items: LetterboxdReview[];
+  total: number;
+  page: number;
+  pages: number;
+  years: number[];
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const contentType = res.headers.get('content-type') || '';
@@ -27,6 +68,25 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<{ status: string; tmdbConfigured: boolean }>('/api/health'),
+
+  // Profile & library
+  lookupProfile: (username: string) =>
+    request<FoundProfile>('/api/profile/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username }),
+    }),
+
+  confirmProfile: (username: string, replace = false) =>
+    request<{ success: boolean; job: ImportJob }>('/api/profile/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, replace }),
+    }),
+
+  getProfileOverview: () => request<ProfileOverview>('/api/profile'),
+
+  getLibrary: (query: string) => request<LibraryPageData>(`/api/profile/films?${query}`),
 
   // Letterboxd
   getReviews: (params?: {
@@ -58,6 +118,7 @@ export const api = {
     formData.append('mode', mode);
     return request<{
       success: boolean;
+      job: ImportJob;
       filesProcessed: string[];
       stats: { totalEntries: number; withReviews: number; withRatings: number; rewatches: number };
       profileDetected: { username?: string; displayName?: string } | null;
@@ -75,6 +136,7 @@ export const api = {
   ) =>
     request<{
       success: boolean;
+      job: ImportJob;
       username: string;
       displayName: string;
       profileUrl: string;
@@ -149,18 +211,6 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }),
     }),
-
-  fetchLetterboxdAvatar: (username: string, save = false) =>
-    request<{
-      ok: boolean;
-      blocked: boolean;
-      status: number;
-      username: string;
-      avatarUrl: string | null;
-      proxiedAvatarUrl: string | null;
-      displayName: string | null;
-      reason?: string;
-    }>(`/api/letterboxd/avatar?username=${encodeURIComponent(username)}${save ? '&save=true' : ''}`),
 
   setReviewPoster: (id: string, posterUrl: string | null) =>
     request<{ review: LetterboxdReview }>(`/api/letterboxd/reviews/${id}/poster`, {

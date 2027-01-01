@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Sparkles,
   Settings,
+  Film,
+  UserRound,
   Menu,
   X,
   RefreshCw,
@@ -42,10 +44,11 @@ export function FrameLogo({ compact = false }: { compact?: boolean }) {
 
 export function Navbar() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const openConnect = () => navigate('/connect');
   const {
     settings,
     syncing,
-    openConnectModal,
     syncConnectedAccount,
     disconnectAccount,
     uploadProfileAvatar,
@@ -68,6 +71,8 @@ export function Navbar() {
 
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/profile', label: 'Profile', icon: UserRound },
+    { to: '/library', label: 'Library', icon: Film },
     { to: '/editor', label: 'Story Editor', icon: Sparkles },
     { to: '/settings', label: 'Settings', icon: Settings },
   ];
@@ -102,7 +107,7 @@ export function Navbar() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <FrameLogo />
 
-        <nav className="hidden md:flex items-center gap-1.5">
+        <nav className="hidden lg:flex items-center gap-1.5">
           {navItems.map(({ to, label, icon: Icon }) => {
             const active = isActive(to);
             return (
@@ -123,7 +128,7 @@ export function Navbar() {
         </nav>
 
         {/* Right: Connected Letterboxd Profile Pill OR Connect Letterboxd CTA */}
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden lg:flex items-center gap-3">
           {connected ? (
             <div ref={menuRef} className="relative">
               <button
@@ -197,7 +202,7 @@ export function Navbar() {
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        openConnectModal();
+                        openConnect();
                       }}
                       className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800/80 transition-colors"
                     >
@@ -225,7 +230,7 @@ export function Navbar() {
           ) : (
             <button
               type="button"
-              onClick={openConnectModal}
+              onClick={openConnect}
               className="inline-flex items-center gap-2.5 rounded-xl bg-[#00e054] px-4 py-2 text-sm font-semibold text-[#06110a] shadow-lg shadow-[#00e054]/20 hover:bg-[#19f069] transition-all"
             >
               <span className="flex -space-x-0.5">
@@ -240,7 +245,7 @@ export function Navbar() {
 
         <button
           onClick={() => setMobileOpen((v) => !v)}
-          className="md:hidden inline-flex items-center justify-center rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+          className="lg:hidden inline-flex items-center justify-center rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
           aria-label="Toggle menu"
         >
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -248,7 +253,7 @@ export function Navbar() {
       </div>
 
       {mobileOpen && (
-        <div className="md:hidden border-t border-slate-800/80 bg-[#0d131f] px-4 py-3 space-y-2">
+        <div className="lg:hidden border-t border-slate-800/80 bg-[#0d131f] px-4 py-3 space-y-2">
           {connected ? (
             <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#101622] px-3 py-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -279,7 +284,7 @@ export function Navbar() {
               type="button"
               onClick={() => {
                 setMobileOpen(false);
-                openConnectModal();
+                openConnect();
               }}
               className="w-full rounded-xl bg-[#00e054] py-2.5 text-sm font-semibold text-[#06110a]"
             >

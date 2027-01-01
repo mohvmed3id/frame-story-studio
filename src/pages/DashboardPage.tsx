@@ -18,7 +18,6 @@ import {
   Download,
   ExternalLink,
   X,
-  AtSign,
   Rows3,
   Image as ImageIcon,
   ArrowRight,
@@ -59,8 +58,6 @@ export function DashboardPage() {
   const [reviewsLoading, setReviewsLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [lbUsernameInput, setLbUsernameInput] = useState('');
-  const [lbFetching, setLbFetching] = useState(false);
   const [filterHasReview, setFilterHasReview] = useState('');
   const [filterMinRating, setFilterMinRating] = useState<number | ''>('');
   const [sortBy, setSortBy] = useState('date_desc');
@@ -191,25 +188,6 @@ export function DashboardPage() {
       cancelled = true;
     };
   }, [reviews, visibleReviewsCount, tmdbStatus?.configured]);
-
-  const handleFetchLetterboxdUsername = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lbUsernameInput.trim()) return;
-    setLbFetching(true);
-    try {
-      const res = await api.fetchLetterboxdUser(lbUsernameInput.trim(), 'replace');
-      notify(
-        `Signed in as ${res.displayName} (@${res.username}) — loaded ${res.stats.totalEntries} films.`,
-        'success'
-      );
-      await refreshUser();
-      loadReviews();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to fetch Letterboxd account.', 'error');
-    } finally {
-      setLbFetching(false);
-    }
-  };
 
   const handleTmdbSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -517,42 +495,6 @@ export function DashboardPage() {
         {/* TAB 1: LETTERBOXD REVIEWS */}
         {tab === 'reviews' && (
           <section className="space-y-5">
-            {/* Quick Letterboxd Account Lookup Bar */}
-            <form
-              onSubmit={handleFetchLetterboxdUsername}
-              className="rounded-2xl border border-slate-800/90 bg-gradient-to-r from-[#101826] via-[#101622] to-[#0d1917] p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3"
-            >
-              <div className="flex items-center gap-2.5 shrink-0">
-                <span className="flex -space-x-1">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#ff8000]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#00e054]" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#40bcf4]" />
-                </span>
-                <div>
-                  <div className="text-xs font-semibold text-white">Fetch Letterboxd Account</div>
-                  <div className="text-[11px] text-slate-400">Pull recent public reviews & posters</div>
-                </div>
-              </div>
-              <div className="relative flex-1">
-                <AtSign className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={lbUsernameInput}
-                  onChange={(e) => setLbUsernameInput(e.target.value)}
-                  placeholder="Enter your Letterboxd username or profile URL..."
-                  className="w-full rounded-xl border border-slate-700/80 bg-[#0b0f17] pl-9 pr-4 py-2 text-sm text-white placeholder-slate-500 focus:border-[#00e054] focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={lbFetching || !lbUsernameInput.trim()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00e054] px-4 py-2 text-sm font-semibold text-[#06110a] hover:bg-[#19f069] disabled:opacity-40 shrink-0 transition-all"
-              >
-                {lbFetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                {lbFetching ? 'Fetching...' : 'Fetch Account'}
-              </button>
-            </form>
-
             {/* Filters Toolbar */}
             <div className="flex flex-col md:flex-row gap-3">
               <div className="relative flex-1">

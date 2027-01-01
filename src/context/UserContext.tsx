@@ -9,9 +9,6 @@ interface UserContextValue {
   stats: { reviewsCount: number; writtenReviewsCount: number; designsCount: number };
   loading: boolean;
   syncing: boolean;
-  connectModalOpen: boolean;
-  openConnectModal: () => void;
-  closeConnectModal: () => void;
   refreshUser: () => Promise<void>;
   syncConnectedAccount: () => Promise<void>;
   disconnectAccount: () => Promise<void>;
@@ -24,9 +21,6 @@ const UserContext = createContext<UserContextValue>({
   stats: { reviewsCount: 0, writtenReviewsCount: 0, designsCount: 0 },
   loading: true,
   syncing: false,
-  connectModalOpen: false,
-  openConnectModal: () => {},
-  closeConnectModal: () => {},
   refreshUser: async () => {},
   syncConnectedAccount: async () => {},
   disconnectAccount: async () => {},
@@ -44,7 +38,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [stats, setStats] = useState({ reviewsCount: 0, writtenReviewsCount: 0, designsCount: 0 });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [connectModalOpen, setConnectModalOpen] = useState(false);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -111,9 +104,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         stats,
         loading,
         syncing,
-        connectModalOpen,
-        openConnectModal: () => setConnectModalOpen(true),
-        closeConnectModal: () => setConnectModalOpen(false),
         refreshUser,
         syncConnectedAccount,
         disconnectAccount,

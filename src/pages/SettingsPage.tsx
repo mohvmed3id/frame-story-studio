@@ -12,8 +12,8 @@ import {
   ExternalLink,
   Sliders,
   AtSign,
-  Search,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { LetterboxdImportModal } from '../components/LetterboxdImportModal';
@@ -38,10 +38,7 @@ export function SettingsPage() {
   // TMDB credential form
   const [tmdbInput, setTmdbInput] = useState('');
   const [tmdbSaving, setTmdbSaving] = useState(false);
-  const [lbUsernameInput, setLbUsernameInput] = useState('');
-  const [lbFetching, setLbFetching] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
-  const [avatarFetchingLb, setAvatarFetchingLb] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
   const fetchSettings = useCallback(async () => {
@@ -95,29 +92,6 @@ export function SettingsPage() {
     }
   };
 
-  const handleFetchLbAvatar = async () => {
-    if (!settings?.username) return;
-    setAvatarFetchingLb(true);
-    try {
-      const res = await api.fetchLetterboxdAvatar(settings.username, true);
-      if (res.ok && res.proxiedAvatarUrl) {
-        setSettings({ ...settings, avatarUrl: res.proxiedAvatarUrl });
-        await refreshUser();
-        notify(`Loaded Letterboxd avatar for @${res.username}.`, 'success');
-      } else {
-        notify(
-          res.reason ||
-            'Could not auto-fetch avatar from Letterboxd (blocked or not set). Upload a photo manually instead.',
-          'info'
-        );
-      }
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Avatar lookup failed.', 'error');
-    } finally {
-      setAvatarFetchingLb(false);
-    }
-  };
-
   const handleSaveTmdb = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tmdbInput.trim()) return;
@@ -152,26 +126,6 @@ export function SettingsPage() {
       fetchSettings();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to clear library.', 'error');
-    }
-  };
-
-  const handleFetchLetterboxdUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lbUsernameInput.trim()) return;
-    setLbFetching(true);
-    try {
-      const res = await api.fetchLetterboxdUser(lbUsernameInput.trim(), 'replace');
-      notify(
-        `Signed in as ${res.displayName} (@${res.username}) — synced ${res.stats.totalEntries} films.`,
-        'success'
-      );
-      setLbUsernameInput('');
-      await refreshUser();
-      fetchSettings();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to fetch Letterboxd account.', 'error');
-    } finally {
-      setLbFetching(false);
     }
   };
 
@@ -244,19 +198,6 @@ export function SettingsPage() {
                           <Upload className="w-3.5 h-3.5 text-[#00e054]" />
                         )}
                         Upload Photo
-                      </button>
-                      <button
-                        type="button"
-                        disabled={avatarFetchingLb || !settings.username}
-                        onClick={handleFetchLbAvatar}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-                      >
-                        {avatarFetchingLb ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#40bcf4]" />
-                        ) : (
-                          <Search className="w-3.5 h-3.5 text-[#40bcf4]" />
-                        )}
-                        Auto-Fetch from Letterboxd
                       </button>
                       {settings.avatarUrl && (
                         <button
@@ -485,29 +426,13 @@ export function SettingsPage() {
 
               <div className="p-6 space-y-4">
                 <p className="text-sm text-slate-400 leading-relaxed">
-                  Enter any public Letterboxd <strong className="text-slate-200">@username</strong> below to pull your recent public reviews, ratings, and posters directly via Letterboxd&apos;s official RSS feed (up to ~50 recent entries), or upload a full <code className="font-mono text-slate-200">.zip</code> / <code className="font-mono text-slate-200">.csv</code> export for your entire all-time film archive.
+                  The public feed only covers recent activity. Upload your Letterboxd export for your full history.
                 </p>
 
-                <form onSubmit={handleFetchLetterboxdUser} className="flex flex-col sm:flex-row gap-3">
-                  <div className="relative flex-1">
-                    <AtSign className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={lbUsernameInput}
-                      onChange={(e) => setLbUsernameInput(e.target.value)}
-                      placeholder="Enter Letterboxd username (e.g. username or profile URL)..."
-                      className="w-full rounded-xl border border-slate-700 bg-[#0b0f17] pl-9 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#00e054] focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={lbFetching || !lbUsernameInput.trim()}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00e054] px-5 py-2.5 text-sm font-semibold text-[#06110a] hover:bg-[#19f069] disabled:opacity-40 transition-all"
-                  >
-                    {lbFetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                    {lbFetching ? 'Fetching...' : 'Fetch Account'}
-                  </button>
-                </form>
+                <Link to="/connect" className="inline-flex items-center gap-2 text-sm font-medium text-[#00e054] hover:underline">
+                  <AtSign className="w-4 h-4" />
+                  Connect or switch Letterboxd profile
+                </Link>
 
                 <div className="grid grid-cols-3 gap-3 text-center">
                   <div className="rounded-xl border border-slate-800 bg-[#0b0f17] p-3">

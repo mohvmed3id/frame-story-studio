@@ -4,6 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import { UPLOADS_DIR } from '../config.js';
+import { rateLimit } from '../utils/rateLimit.js';
 
 const router = Router();
 
@@ -64,9 +65,29 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   return false;
 }
 
-router.post('/', upload.single('image'), (req, res) => {
+function isImage(head: Buffer): boolean {
+  const ascii = head.toString('latin1');
+  return (
+    head.subarray(0, 4).toString('hex') === '89504e47' ||
+    head.subarray(0, 3).toString('hex') === 'ffd8ff' ||
+    ascii.startsWith('GIF8') ||
+    (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') ||
+    ascii.slice(4, 8) === 'ftyp'
+  );
+}
+
+router.post('/', rateLimit(30), upload.single('image'), (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: 'No image file provided.' });
+    return;
+  }
+  const head = Buffer.alloc(12);
+  const fd = fs.openSync(req.file.path, 'r');
+  fs.readSync(fd, head, 0, 12, 0);
+  fs.closeSync(fd);
+  if (!isImage(head)) {
+    fs.unlinkSync(req.file.path);
+    res.status(400).json({ error: 'That file is not a PNG, JPG, WEBP, or GIF image.' });
     return;
   }
   res.status(201).json({
@@ -77,7 +98,7 @@ router.post('/', upload.single('image'), (req, res) => {
 });
 
 // Download an external image URL onto backend storage so canvas 1080x1920 PNG export stays 100% CORS-clean
-router.post('/from-url', async (req, res) => {
+router.post('/from-url', rateLimit(30), async (req, res) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
   if (!rawUrl) {
     res.status(400).json({ error: 'Please paste an image URL.' });
@@ -134,6 +155,10 @@ router.post('/from-url', async (req, res) => {
     const buf = Buffer.from(arrayBuf);
     if (buf.length === 0) {
       res.status(400).json({ error: 'Downloaded image was empty.' });
+      return;
+    }
+    if (!isImage(buf.subarray(0, 12))) {
+      res.status(400).json({ error: 'That link did not return a PNG, JPG, WEBP, or GIF image.' });
       return;
     }
     if (buf.length > 15 * 1024 * 1024) {

@@ -8,8 +8,6 @@ import {
   AlertCircle,
   Download,
   Loader2,
-  AtSign,
-  Search,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { downloadSampleCsv } from '../lib/sampleLetterboxd';
@@ -19,28 +17,25 @@ interface LetterboxdImportModalProps {
   open: boolean;
   onClose: () => void;
   onImported: () => void;
-  initialTab?: 'username' | 'upload';
 }
 
 export function LetterboxdImportModal({
   open,
   onClose,
   onImported,
-  initialTab = 'username',
 }: LetterboxdImportModalProps) {
   const { notify } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const [activeTab, setActiveTab] = useState<'username' | 'upload'>(initialTab);
-  const [username, setUsername] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [mode, setMode] = useState<'merge' | 'replace'>('replace');
+  const [mode, setMode] = useState<'merge' | 'replace'>('merge');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{
     label: string;
     stats: { totalEntries: number; withReviews: number; withRatings: number; rewatches: number };
+    warnings: string[];
   } | null>(null);
 
   const handleFiles = (fileList: FileList | null) => {
@@ -64,30 +59,6 @@ export function LetterboxdImportModal({
     handleFiles(e.dataTransfer.files);
   };
 
-  const handleFetchUsername = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!username.trim()) return;
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    try {
-      const res = await api.fetchLetterboxdUser(username.trim(), mode);
-      setResult({
-        label: `@${res.username} (${res.displayName})`,
-        stats: res.stats,
-      });
-      notify(
-        `Fetched ${res.stats.totalEntries} recent films (${res.stats.withReviews} reviews) from @${res.username}.`,
-        'success'
-      );
-      onImported();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not fetch Letterboxd account.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleUpload = async () => {
     if (selectedFiles.length === 0) return;
     setLoading(true);
@@ -97,6 +68,7 @@ export function LetterboxdImportModal({
       setResult({
         label: res.filesProcessed.join(', '),
         stats: res.stats,
+        warnings: res.job.warnings,
       });
       notify(`Imported ${res.stats.totalEntries} films (${res.stats.withReviews} written reviews).`, 'success');
       onImported();
@@ -140,9 +112,9 @@ export function LetterboxdImportModal({
       <div className="w-full max-w-xl max-h-[90dvh] flex flex-col rounded-2xl border border-slate-800 bg-[#101622] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-800/80 px-5 sm:px-6 py-4 shrink-0">
           <div>
-            <h2 className="text-lg font-semibold text-white">Import Letterboxd Account</h2>
+            <h2 className="text-lg font-semibold text-white">Import Letterboxd export</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Search your public @username or upload your full Letterboxd export ZIP/CSV
+              Upload your export ZIP or CSV files for your full history
             </p>
           </div>
           <button
@@ -154,93 +126,7 @@ export function LetterboxdImportModal({
           </button>
         </div>
 
-        {/* Mode Switcher Tabs */}
-        <div className="grid grid-cols-2 border-b border-slate-800/80 bg-[#0c111b] shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('username');
-              setError(null);
-              setResult(null);
-            }}
-            className={`inline-flex items-center justify-center gap-2 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors ${
-              activeTab === 'username'
-                ? 'border-[#00e054] text-[#00e054] bg-[#00e054]/5'
-                : 'border-transparent text-slate-400 hover:text-white'
-            }`}
-          >
-            <AtSign className="w-4 h-4" />
-            Search by Username
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('upload');
-              setError(null);
-              setResult(null);
-            }}
-            className={`inline-flex items-center justify-center gap-2 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors ${
-              activeTab === 'upload'
-                ? 'border-[#00e054] text-[#00e054] bg-[#00e054]/5'
-                : 'border-transparent text-slate-400 hover:text-white'
-            }`}
-          >
-            <Upload className="w-4 h-4" />
-            Upload ZIP / CSV Export
-          </button>
-        </div>
-
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
-          {activeTab === 'username' ? (
-            <form id="lb-username-form" onSubmit={handleFetchUsername} className="space-y-4">
-              <div className="rounded-xl border border-slate-800 bg-[#0b0f17]/80 p-3.5 text-xs text-slate-400 leading-relaxed">
-                Enter your public Letterboxd username or profile URL. FRAME fetches your recent
-                public reviews, ratings, watched dates, and movie posters via Letterboxd&apos;s
-                official public RSS feed (up to ~50 recent logs). For your full all-time archive,
-                use the <strong className="text-slate-200">Upload ZIP / CSV</strong> tab.
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Letterboxd Username or Profile URL
-                </label>
-                <div className="relative">
-                  <AtSign className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    autoFocus
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="e.g. username or https://letterboxd.com/username/"
-                    className="w-full rounded-xl border border-slate-700 bg-[#0b0f17] pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 focus:border-[#00e054] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-4 text-xs">
-                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
-                  <input
-                    type="radio"
-                    name="rssMode"
-                    checked={mode === 'replace'}
-                    onChange={() => setMode('replace')}
-                    className="accent-[#00e054]"
-                  />
-                  Replace current library
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
-                  <input
-                    type="radio"
-                    name="rssMode"
-                    checked={mode === 'merge'}
-                    onChange={() => setMode('merge')}
-                    className="accent-[#00e054]"
-                  />
-                  Merge with existing library
-                </label>
-              </div>
-            </form>
-          ) : (
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-800 bg-[#0b0f17]/80 p-3.5 text-xs text-slate-300 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -354,7 +240,6 @@ export function LetterboxdImportModal({
                 </div>
               )}
             </div>
-          )}
 
           {error && (
             <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200">
@@ -367,8 +252,11 @@ export function LetterboxdImportModal({
             <div className="rounded-xl border border-[#00e054]/30 bg-[#00e054]/10 p-4 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#00e054]">
                 <CheckCircle2 className="w-4 h-4" />
-                Import Complete — {result.label}
+                {result.warnings.length ? 'Partly imported' : 'Import complete'} — {result.label}
               </div>
+              {result.warnings.map((w) => (
+                <p key={w} className="text-xs text-amber-200">{w}</p>
+              ))}
               <div className="grid grid-cols-3 gap-2 text-center pt-1">
                 <div className="rounded-lg bg-[#0b0f17]/70 p-2">
                   <div className="text-lg font-bold text-white">{result.stats.totalEntries}</div>
@@ -399,27 +287,7 @@ export function LetterboxdImportModal({
           >
             {result ? 'Done' : 'Cancel'}
           </button>
-          {!result && activeTab === 'username' && (
-            <button
-              type="submit"
-              form="lb-username-form"
-              disabled={!username.trim() || loading}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#00e054] px-5 py-2 text-sm font-semibold text-[#06110a] hover:bg-[#19f069] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Fetching...
-                </>
-              ) : (
-                <>
-                  <Search className="w-4 h-4" />
-                  Fetch Account
-                </>
-              )}
-            </button>
-          )}
-          {!result && activeTab === 'upload' && (
+          {!result && (
             <button
               type="button"
               disabled={selectedFiles.length === 0 || loading}

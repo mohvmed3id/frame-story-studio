@@ -4,11 +4,19 @@ import { v4 as uuidv4 } from 'uuid';
 import { readStore, writeStore, type LetterboxdReview } from '../store.js';
 import { parseLetterboxdUpload } from '../utils/letterboxdParser.js';
 import { fetchLetterboxdUserRss } from '../utils/letterboxdRss.js';
+import { classifyLetterboxdPosterSource } from '../utils/letterboxdProfile.js';
 import {
-  classifyLetterboxdPosterSource,
-  fetchLetterboxdAvatar,
-  fetchLetterboxdPagePoster,
-} from '../utils/letterboxdProfile.js';
+  allEntries,
+  deleteEntries,
+  getEntry,
+  importEntries,
+  removeProfile,
+  runImport,
+  savePoster,
+  saveProfile,
+} from '../library.js';
+import { RSS_NOTICE, wrap } from './library.js';
+import { rateLimit } from '../utils/rateLimit.js';
 import { handleCdnImageProxy, isAllowedProxyUrl } from './imageProxy.js';
 import { tmdbRequest } from './tmdb.js';
 import { getTmdbCredentials } from '../config.js';
@@ -56,40 +64,29 @@ function toProxiedExternalImage(rawUrl: unknown, proxyBase = '/api/image-proxy')
   return null;
 }
 
-// Fetch user's real Letterboxd profile avatar (gracefully handles 403/429/Cloudflare)
-router.get('/avatar', async (req, res) => {
-  const rawUsername = String(req.query.username || '').trim();
-  if (!rawUsername) {
-    res.status(400).json({ ok: false, error: 'Query parameter "username" is required.' });
-    return;
-  }
-
-  try {
-    const result = await fetchLetterboxdAvatar(rawUsername);
-    if (result.ok && result.proxiedAvatarUrl && req.query.save === 'true') {
-      const sid = getReqSessionId(req);
-      const store = readStore(sid);
-      store.settings.avatarUrl = result.proxiedAvatarUrl;
-      if (result.displayName && store.settings.displayName === store.settings.username) {
-        store.settings.displayName = result.displayName;
-      }
-      writeStore(store, sid);
-    }
-    res.json(result);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid username.';
-    res.status(400).json({ ok: false, blocked: false, avatarUrl: null, proxiedAvatarUrl: null, error: message });
-  }
+// Letterboxd blocks automated profile page requests, so FRAME no longer reads avatars from them.
+router.get('/avatar', (req, res) => {
+  res.json({
+    ok: false,
+    blocked: false,
+    status: 200,
+    username: String(req.query.username || ''),
+    avatarUrl: null,
+    proxiedAvatarUrl: null,
+    displayName: null,
+    reason: 'Automatic avatar lookup is not available. Upload your picture instead.',
+  });
 });
 
-router.get('/reviews', (req, res) => {
+router.get('/reviews', wrap(async (req, res) => {
   const store = readStore(getReqSessionId(req));
+  const all = await allEntries(getReqSessionId(req));
   const search = String(req.query.search || '').trim().toLowerCase();
   const hasReview = String(req.query.hasReview || '');
   const minRating = req.query.minRating ? Number(req.query.minRating) : null;
   const sort = String(req.query.sort || 'date_desc');
 
-  let items = [...store.reviews];
+  let items = [...all];
 
   if (search) {
     items = items.filter(
@@ -132,82 +129,101 @@ router.get('/reviews', (req, res) => {
 
   res.json({
     reviews: items,
-    totalCount: store.reviews.length,
-    withReviewCount: store.reviews.filter((r) => r.reviewText.trim().length > 0).length,
+    totalCount: all.length,
+    withReviewCount: all.filter((r) => r.reviewText.trim().length > 0).length,
     lastImportAt: store.settings.lastLetterboxdImportAt,
     lastImportFiles: store.settings.lastLetterboxdImportFiles,
   });
-});
+}));
 
-router.post('/import', upload.array('files', 10), (req, res) => {
-  try {
-    const files = (req.files as Express.Multer.File[]) || [];
-    if (files.length === 0) {
-      res.status(400).json({ error: 'Please upload a Letterboxd .zip export or one or more .csv files.' });
-      return;
-    }
-
-    const mode = String(req.body?.mode || 'merge'); // 'replace' | 'merge'
-    const parsed = parseLetterboxdUpload(
-      files.map((f) => ({ originalname: f.originalname, buffer: f.buffer }))
-    );
-
-    const sid = getReqSessionId(req);
-    const store = readStore(sid);
-
-    if (mode === 'replace') {
-      store.reviews = parsed.entries;
-    } else {
-      // Merge while deduplicating identical title+year+date+review
-      const existingKeys = new Set(
-        store.reviews.map(
-          (r) =>
-            `${r.title.toLowerCase()}::${r.year ?? ''}::${r.watchedDate ?? ''}::${r.reviewText.slice(0, 60)}`
-        )
-      );
-      const newOnes = parsed.entries.filter((e) => {
-        const key = `${e.title.toLowerCase()}::${e.year ?? ''}::${e.watchedDate ?? ''}::${e.reviewText.slice(0, 60)}`;
-        return !existingKeys.has(key);
-      });
-      store.reviews = [...newOnes, ...store.reviews];
-    }
-
-    store.settings.lastLetterboxdImportAt = new Date().toISOString();
-    store.settings.lastLetterboxdImportFiles = parsed.filesProcessed;
-
-    if (parsed.profile) {
-      if (parsed.profile.username && store.settings.username === 'cinephile') {
-        store.settings.username = parsed.profile.username;
-      }
-      if (parsed.profile.displayName && store.settings.displayName === 'Film Critic') {
-        store.settings.displayName = parsed.profile.displayName;
-      }
-    }
-
-    writeStore(store, sid);
-
-    res.json({
-      success: true,
-      filesProcessed: parsed.filesProcessed,
-      stats: parsed.stats,
-      profileDetected: parsed.profile,
-      totalStored: store.reviews.length,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to parse Letterboxd export.';
-    res.status(400).json({ error: message });
+router.post('/import', rateLimit(10), upload.array('files', 10), wrap(async (req, res) => {
+  const files = (req.files as Express.Multer.File[]) || [];
+  if (files.length === 0) {
+    res.status(400).json({ error: 'Please upload a Letterboxd .zip export or one or more .csv files.' });
+    return;
   }
-});
+  const replace = req.body?.mode === 'replace';
+  const sid = getReqSessionId(req);
+  const label = files.map((f) => f.originalname).join(', ').slice(0, 200);
 
-router.post('/reviews', (req, res) => {
+  let outcome;
+  try {
+    // Parse before recording the replace, so a bad file never empties the library.
+    outcome = await runImport(
+      sid,
+      'export',
+      label,
+      () => {
+        const parsed = parseLetterboxdUpload(files.map((f) => ({ originalname: f.originalname, buffer: f.buffer })));
+        const current = readStore(sid).settings;
+        const owner = parsed.profile?.username;
+        if (owner && current.letterboxdConnected && owner.toLowerCase() !== current.username.toLowerCase()) {
+          throw new Error(`This export belongs to @${owner}, but you are connected as @${current.username}.`);
+        }
+        if (parsed.entries.length === 0) throw new Error('No films were found in those files.');
+        return parsed;
+      },
+      { replace }
+    );
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to parse Letterboxd export.' });
+    return;
+  }
+
+  const { job, data: parsed } = outcome;
+  const store = readStore(sid);
+  store.settings.lastLetterboxdImportAt = new Date().toISOString();
+  store.settings.lastLetterboxdImportFiles = parsed.filesProcessed;
+  const profile = parsed.profile;
+  if (profile?.username) {
+    const name = profile.username.toLowerCase();
+    if (!store.settings.letterboxdConnected) {
+      store.settings.username = name;
+      store.settings.displayName = profile.displayName || profile.username;
+      store.settings.letterboxdConnected = true;
+      store.settings.letterboxdProfileUrl = `https://letterboxd.com/${name}/`;
+    }
+    if (!store.settings.avatarUrl && profile.gravatarUrl) {
+      store.settings.avatarUrl = await findGravatar(profile.gravatarUrl);
+    }
+  }
+  writeStore(store, sid);
+  if (store.settings.letterboxdConnected) {
+    await saveProfile(sid, {
+      username: store.settings.username,
+      displayName: store.settings.displayName,
+      bio: profile?.bio ?? null,
+      avatarUrl: store.settings.avatarUrl,
+    });
+  }
+
+  res.json({
+    success: true,
+    job,
+    filesProcessed: parsed.filesProcessed,
+    stats: parsed.stats,
+    profileDetected: profile && { username: profile.username, displayName: profile.displayName, bio: profile.bio },
+    totalStored: (await allEntries(sid)).length,
+  });
+}));
+
+/** The proxied Gravatar if the export's email address has one, otherwise null. */
+async function findGravatar(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    return res.ok ? `/api/avatar-proxy?url=${encodeURIComponent(url)}` : null;
+  } catch {
+    return null;
+  }
+}
+
+router.post('/reviews', wrap(async (req, res) => {
   const { title, year, rating, reviewText, watchedDate, rewatch, tags } = req.body || {};
   if (!title || typeof title !== 'string' || !title.trim()) {
     res.status(400).json({ error: 'Movie title is required.' });
     return;
   }
 
-  const sid = getReqSessionId(req);
-  const store = readStore(sid);
   const entry: LetterboxdReview = {
     id: uuidv4(),
     title: title.trim(),
@@ -223,39 +239,32 @@ router.post('/reviews', (req, res) => {
     importedAt: new Date().toISOString(),
   };
 
-  store.reviews.unshift(entry);
-  writeStore(store, sid);
+  await importEntries(getReqSessionId(req), [entry]);
   res.status(201).json({ review: entry });
-});
+}));
 
-router.delete('/reviews/:id', (req, res) => {
-  const sid = getReqSessionId(req);
-  const store = readStore(sid);
-  const before = store.reviews.length;
-  store.reviews = store.reviews.filter((r) => r.id !== req.params.id);
-  if (store.reviews.length === before) {
+router.delete('/reviews/:id', wrap(async (req, res) => {
+  if (!(await deleteEntries(getReqSessionId(req), String(req.params.id)))) {
     res.status(404).json({ error: 'Review not found.' });
     return;
   }
-  writeStore(store, sid);
   res.json({ success: true });
-});
+}));
 
-router.delete('/reviews', (req, res) => {
+router.delete('/reviews', wrap(async (req, res) => {
   const sid = getReqSessionId(req);
+  await deleteEntries(sid);
   const store = readStore(sid);
-  store.reviews = [];
   store.settings.lastLetterboxdImportAt = null;
   store.settings.lastLetterboxdImportFiles = [];
   writeStore(store, sid);
   res.json({ success: true });
-});
+}));
 
 // Manual poster override for any specific review card
-router.put('/reviews/:id/poster', (req, res) => {
+router.put('/reviews/:id/poster', wrap(async (req, res) => {
   const sid = getReqSessionId(req);
-  const store = readStore(sid);
-  const review = store.reviews.find((r) => r.id === req.params.id);
+  const review = await getEntry(sid, String(req.params.id));
   if (!review) {
     res.status(404).json({ error: 'Review not found.' });
     return;
@@ -277,12 +286,12 @@ router.put('/reviews/:id/poster', (req, res) => {
     review.posterSource = 'manual';
   }
 
-  writeStore(store, sid);
+  await savePoster(sid, review);
   res.json({ review });
-});
+}));
 
-// Batch-enrich missing movie posters & TMDB IDs (checks Letterboxd page for custom poster first, then falls back to TMDB)
-router.post('/enrich-posters', async (req, res) => {
+// Batch-enrich missing movie posters & TMDB IDs from TMDB
+router.post('/enrich-posters', wrap(async (req, res) => {
   const creds = getTmdbCredentials();
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 12) : [];
   if (ids.length === 0) {
@@ -291,7 +300,6 @@ router.post('/enrich-posters', async (req, res) => {
   }
 
   const sid = getReqSessionId(req);
-  const store = readStore(sid);
   const updated: Record<
     string,
     {
@@ -302,36 +310,12 @@ router.post('/enrich-posters', async (req, res) => {
       tmdbMovieId: number | null;
     }
   > = {};
-  let changed = false;
-  let letterboxdBlocked = false;
 
   await Promise.all(
     ids.map(async (id: string) => {
-      const review = store.reviews.find((r) => r.id === id);
+      const review = await getEntry(sid, id);
       if (!review || review.customPosterUrl || review.posterUrl) return;
 
-      // 1. Inspect Letterboxd review/film page first for user's rendered/custom poster (if not Cloudflare-blocked)
-      if (!letterboxdBlocked && review.letterboxdUri) {
-        const lbRes = await fetchLetterboxdPagePoster(review.letterboxdUri);
-        if (lbRes.blocked) {
-          letterboxdBlocked = true;
-        } else if (lbRes.ok && lbRes.proxiedPosterUrl) {
-          review.customPosterUrl = lbRes.proxiedPosterUrl;
-          review.posterUrl = lbRes.proxiedPosterUrl;
-          review.posterSource = lbRes.posterSource || 'letterboxd';
-          updated[id] = {
-            posterUrl: review.posterUrl,
-            customPosterUrl: review.customPosterUrl,
-            tmdbPosterUrl: review.tmdbPosterUrl || null,
-            posterSource: review.posterSource,
-            tmdbMovieId: review.tmdbMovieId || null,
-          };
-          changed = true;
-          return;
-        }
-      }
-
-      // 2. Clean fallback to TMDB metadata poster
       if (!creds.configured) return;
       try {
         const search = await tmdbRequest<{
@@ -372,7 +356,7 @@ router.post('/enrich-posters', async (req, res) => {
             posterSource: review.posterSource || null,
             tmdbMovieId: hit.id,
           };
-          changed = true;
+          await savePoster(sid, review);
         }
       } catch {
         // skip individual failures silently
@@ -380,107 +364,66 @@ router.post('/enrich-posters', async (req, res) => {
     })
   );
 
-  if (changed) {
-    writeStore(store, sid);
-  }
-
   res.json({ updated });
-});
+}));
 
 // Fetch recent public diary logs & reviews from Letterboxd's official public RSS feed
-router.post('/fetch-user', async (req, res) => {
+router.post('/fetch-user', rateLimit(15), wrap(async (req, res) => {
+  const rawUsername = String(req.body?.username || '').trim();
+  const replace = req.body?.mode === 'replace';
+  if (!rawUsername) {
+    res.status(400).json({ error: 'Please enter your Letterboxd username.' });
+    return;
+  }
+
+  const sid = getReqSessionId(req);
+  let outcome;
   try {
-    const rawUsername = String(req.body?.username || '').trim();
-    const mode = String(req.body?.mode || 'merge'); // 'replace' | 'merge'
-    if (!rawUsername) {
-      res.status(400).json({ error: 'Please enter your Letterboxd username.' });
-      return;
-    }
-
-    const [result, avatarLookup] = await Promise.all([
-      fetchLetterboxdUserRss(rawUsername),
-      fetchLetterboxdAvatar(rawUsername),
-    ]);
-    const sid = getReqSessionId(req);
-    const store = readStore(sid);
-
-    if (mode === 'replace') {
-      store.reviews = result.entries;
-    } else {
-      const existingByKey = new Map<string, number>();
-      store.reviews.forEach((r, idx) => {
-        const key = `${r.title.toLowerCase()}::${r.year ?? ''}::${r.watchedDate ?? ''}`;
-        existingByKey.set(key, idx);
-      });
-
-      const toPrepend: LetterboxdReview[] = [];
-      for (const item of result.entries) {
-        const key = `${item.title.toLowerCase()}::${item.year ?? ''}::${item.watchedDate ?? ''}`;
-        const existingIdx = existingByKey.get(key);
-        if (existingIdx !== undefined) {
-          const existing = store.reviews[existingIdx];
-          if (item.customPosterUrl && existing.posterSource !== 'manual') {
-            existing.customPosterUrl = item.customPosterUrl;
-            existing.posterUrl = item.customPosterUrl;
-            existing.posterSource = item.posterSource || 'letterboxd';
-          }
-          if (!existing.tmdbMovieId && item.tmdbMovieId) existing.tmdbMovieId = item.tmdbMovieId;
-          if (!existing.reviewText && item.reviewText) existing.reviewText = item.reviewText;
-          if (existing.rating === null && item.rating !== null) existing.rating = item.rating;
-        } else {
-          toPrepend.push(item);
-        }
-      }
-      store.reviews = [...toPrepend, ...store.reviews];
-    }
-
-    store.settings.username = result.username;
-    if (result.displayName) {
-      store.settings.displayName = result.displayName;
-    } else if (avatarLookup.displayName) {
-      store.settings.displayName = avatarLookup.displayName;
-    }
-    store.settings.letterboxdConnected = true;
-    store.settings.letterboxdProfileUrl = result.profileUrl;
-    if (typeof req.body?.avatarUrl === 'string' && req.body.avatarUrl.trim()) {
-      const proxiedManual = toProxiedExternalImage(req.body.avatarUrl, '/api/avatar-proxy');
-      if (proxiedManual) {
-        store.settings.avatarUrl = proxiedManual;
-      }
-    } else if (
-      avatarLookup.ok &&
-      avatarLookup.proxiedAvatarUrl &&
-      !store.settings.avatarUrl?.startsWith('/uploads/')
-    ) {
-      store.settings.avatarUrl = avatarLookup.proxiedAvatarUrl;
-    }
-    store.settings.lastLetterboxdImportAt = new Date().toISOString();
-    store.settings.lastLetterboxdImportFiles = [`RSS (@${result.username})`];
-
-    writeStore(store, sid);
-
-    res.json({
-      success: true,
-      username: result.username,
-      displayName: store.settings.displayName,
-      profileUrl: result.profileUrl,
-      avatarLookup: {
-        ok: avatarLookup.ok,
-        blocked: avatarLookup.blocked,
-        reason: avatarLookup.reason,
-      },
-      settings: store.settings,
-      stats: result.stats,
-      totalStored: store.reviews.length,
+    const feed = await fetchLetterboxdUserRss(rawUsername);
+    const current = readStore(sid).settings;
+    // Another account's films are never mixed into this library.
+    const switching = current.letterboxdConnected && current.username.toLowerCase() !== feed.username;
+    outcome = await runImport(sid, 'rss', feed.username, () => ({ ...feed, warnings: [RSS_NOTICE] }), {
+      replace: replace || switching,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to fetch Letterboxd account.';
-    res.status(400).json({ error: message });
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch Letterboxd account.' });
+    return;
   }
-});
+
+  const { job, data: result } = outcome;
+  const store = readStore(sid);
+  if (store.settings.username !== result.username) store.settings.avatarUrl = null;
+  store.settings.username = result.username;
+  store.settings.displayName = result.displayName;
+  store.settings.letterboxdConnected = true;
+  store.settings.letterboxdProfileUrl = result.profileUrl;
+  const manual = toProxiedExternalImage(req.body?.avatarUrl, '/api/avatar-proxy');
+  if (manual) store.settings.avatarUrl = manual;
+  store.settings.lastLetterboxdImportAt = new Date().toISOString();
+  store.settings.lastLetterboxdImportFiles = [`RSS (@${result.username})`];
+  writeStore(store, sid);
+  await saveProfile(sid, {
+    username: result.username,
+    displayName: result.displayName,
+    bio: null,
+    avatarUrl: store.settings.avatarUrl,
+  });
+
+  res.json({
+    success: true,
+    job,
+    username: result.username,
+    displayName: result.displayName,
+    profileUrl: result.profileUrl,
+    settings: store.settings,
+    stats: result.stats,
+    totalStored: (await allEntries(sid)).length,
+  });
+}));
 
 // Disconnect / sign out of current Letterboxd account
-router.post('/disconnect', (req, res) => {
+router.post('/disconnect', wrap(async (req, res) => {
   const clearReviews = req.body?.clearReviews !== false;
   const sid = getReqSessionId(req);
   const store = readStore(sid);
@@ -489,17 +432,18 @@ router.post('/disconnect', (req, res) => {
   store.settings.username = 'cinephile';
   store.settings.displayName = 'Film Critic';
   store.settings.avatarUrl = null;
+  await removeProfile(sid);
   if (clearReviews) {
-    store.reviews = [];
+    await deleteEntries(sid);
     store.settings.lastLetterboxdImportAt = null;
     store.settings.lastLetterboxdImportFiles = [];
   }
   writeStore(store, sid);
   res.json({ success: true, settings: store.settings });
-});
+}));
 
 // Receive profile + exact film/poster/backdrop/review directly from the FRAME Chrome Extension
-router.post('/extension-handoff', (req, res) => {
+router.post('/extension-handoff', wrap(async (req, res) => {
   const body = req.body || {};
   const mode = body.mode === 'profile' ? 'profile' : 'story';
 
@@ -537,30 +481,26 @@ router.post('/extension-handoff', (req, res) => {
       : null;
   const letterboxdUri = typeof body.letterboxdUri === 'string' ? body.letterboxdUri.trim() : null;
 
+  if (rawUser) {
+    await saveProfile(sid, {
+      username: store.settings.username,
+      displayName: store.settings.displayName,
+      bio: null,
+      avatarUrl: store.settings.avatarUrl,
+    });
+  }
+
   if (mode === 'story' && movieTitle) {
-    const existingIdx = store.reviews.findIndex(
-      (r) =>
-        r.title.toLowerCase() === movieTitle.toLowerCase() &&
-        String(r.year ?? '') === movieYear
-    );
-    if (existingIdx >= 0) {
-      if (posterUrl) {
-        store.reviews[existingIdx].customPosterUrl = posterUrl;
-        store.reviews[existingIdx].posterUrl = posterUrl;
-        store.reviews[existingIdx].posterSource = posterSource || 'letterboxd-custom';
-      }
-      if (tmdbMovieId) store.reviews[existingIdx].tmdbMovieId = tmdbMovieId;
-      if (rating !== null) store.reviews[existingIdx].rating = rating;
-      if (reviewText) store.reviews[existingIdx].reviewText = reviewText;
-    } else {
-      store.reviews.unshift({
+    const today = new Date().toISOString().slice(0, 10);
+    await importEntries(sid, [
+      {
         id: uuidv4(),
         title: movieTitle,
         year: movieYear && /^\d{4}$/.test(movieYear) ? Number(movieYear) : null,
         rating,
         reviewText,
-        watchedDate: new Date().toISOString().slice(0, 10),
-        loggedDate: new Date().toISOString().slice(0, 10),
+        watchedDate: today,
+        loggedDate: today,
         rewatch: false,
         tags: [],
         letterboxdUri,
@@ -570,8 +510,8 @@ router.post('/extension-handoff', (req, res) => {
         tmdbMovieId,
         source: 'rss',
         importedAt: new Date().toISOString(),
-      });
-    }
+      },
+    ]);
   }
 
   writeStore(store, sid);
@@ -617,7 +557,7 @@ router.post('/extension-handoff', (req, res) => {
     redirectPath: `/editor?handoff=${id}`,
     settings: store.settings,
   });
-});
+}));
 
 router.get('/extension-handoff/:id', (req, res) => {
   const payload = handoffStore.get(req.params.id);

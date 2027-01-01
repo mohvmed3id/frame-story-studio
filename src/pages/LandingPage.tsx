@@ -15,7 +15,7 @@ import { StarDisplay } from '../components/StarDisplay';
 import { useUser } from '../context/UserContext';
 
 export function LandingPage() {
-  const { settings, openConnectModal } = useUser();
+  const { settings } = useUser();
   const connected = Boolean(settings?.letterboxdConnected);
   return (
     <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex flex-col">
@@ -66,14 +66,13 @@ export function LandingPage() {
                     <ArrowRight className="w-4 h-4" />
                   </Link>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={openConnectModal}
+                  <Link
+                    to="/connect"
                     className="inline-flex items-center gap-2.5 rounded-xl bg-[#00e054] px-7 py-3.5 text-sm sm:text-base font-semibold text-[#051209] shadow-xl shadow-[#00e054]/20 hover:bg-[#22f270] hover:-translate-y-0.5 transition-all"
                   >
                     Continue with Letterboxd
                     <ArrowRight className="w-4 h-4" />
-                  </button>
+                  </Link>
                 )}
                 <Link
                   to="/editor"
